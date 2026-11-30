@@ -1,8 +1,12 @@
 const express = require('express');
 const cors = require('cors');
-const { timingSafeEqual } = require('node:crypto');
+const { timingSafeEqual, randomUUID } = require('node:crypto');
+const fs = require('node:fs/promises');
+const { createWriteStream } = require('node:fs');
 const path = require('node:path');
-const { DownloadError, downloadMedia } = require('./lib/downloader');
+const { Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+const { DownloadError, downloadMedia, convertLocalMedia } = require('./lib/downloader');
 const { createJobs } = require('./lib/jobs');
 const platforms = ['youtube.com', 'youtu.be', 'instagram.com', 'tiktok.com', 'vimeo.com', 'archive.org', 'commons.wikimedia.org'];
 function validateInput(body) {
@@ -18,7 +22,38 @@ function validateInput(body) {
   if (body.thumbnail !== undefined && ![true, false, 'true', 'false'].includes(body.thumbnail)) throw new DownloadError('Opção de capa inválida.', 400, 'INVALID_THUMBNAIL');
   return { url: url.href, tipo, qualidade, thumbnail: body.thumbnail === true || body.thumbnail === 'true' };
 }
-function createApp({ config, dependencies = {}, download = downloadMedia }) {
+function safeUploadName(value) {
+  let decoded = '';
+  try { decoded = decodeURIComponent(String(value || '')); } catch { decoded = String(value || ''); }
+  const original = path.basename(decoded).replace(/[\u0000-\u001f<>:"/\\|?*]+/g, ' ').trim();
+  const rawExtension = path.extname(original);
+  const extension = rawExtension.toLowerCase();
+  const safeExtension = /^\.[a-z0-9]{1,10}$/.test(extension) ? extension : '.bin';
+  const stem = original.slice(0, Math.max(0, original.length - rawExtension.length)).replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim().slice(0, 120) || 'audio';
+  return { source: `video${safeExtension}`, output: `${stem}.mp3` };
+}
+async function saveLocalUpload(req, directory, config) {
+  const declaredSize = Number(req.get('content-length'));
+  if (Number.isFinite(declaredSize) && (declaredSize < 1 || declaredSize > config.localMaxBytes)) throw new DownloadError('O vídeo excede o limite de tamanho local.', 413, 'FILE_TOO_LARGE');
+  const names = safeUploadName(req.get('x-file-name'));
+  const inputFile = path.join(directory, names.source);
+  let received = 0;
+  const limiter = new Transform({
+    transform(chunk, encoding, callback) {
+      received += chunk.length;
+      if (received > config.localMaxBytes) callback(new DownloadError('O vídeo excede o limite de tamanho local.', 413, 'FILE_TOO_LARGE'));
+      else callback(null, chunk);
+    },
+  });
+  await pipeline(req, limiter, createWriteStream(inputFile, { flags: 'wx' }));
+  if (!received) throw new DownloadError('Escolha um arquivo de vídeo antes de converter.', 400, 'EMPTY_UPLOAD');
+  return { inputFile, outputName: names.output };
+}
+function isLocalSiteRequest(req) {
+  const host = (req.get('host') || '').toLowerCase();
+  return /^(localhost|127\.0\.0\.1)(?::\d+)?$/.test(host) || /^\[::1\](?::\d+)?$/.test(host);
+}
+function createApp({ config, dependencies = {}, download = downloadMedia, convert = convertLocalMedia }) {
   const app = express(), buckets = new Map();
   const jobs = createJobs({ config, download });
   let stopping = false;
@@ -36,9 +71,10 @@ function createApp({ config, dependencies = {}, download = downloadMedia }) {
   app.get('/api/health', (req, res) => res.status(stopping ? 503 : 200).set('Cache-Control', 'no-store').json({
     status: stopping ? 'stopping' : ready ? 'ok' : 'degraded', ready: ready && !stopping,
     dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, value.available])),
-    limits: { maxFileSizeMB: config.maxBytes / 1048576, maxDurationSeconds: config.maxDuration, timeoutSeconds: config.timeoutMs / 1000 },
+    limits: { maxFileSizeMB: config.maxBytes / 1048576, maxDurationSeconds: config.maxDuration, timeoutSeconds: config.timeoutMs / 1000,
+      localFileSizeMB: config.localMaxBytes / 1048576, localTimeoutSeconds: config.localTimeoutMs / 1000 },
   }));
-  app.use(['/api/download', '/api/jobs'], (req, res, next) => {
+  app.use(['/api/download', '/api/jobs', '/api/local-mp3'], (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const bearer = req.get('authorization') || '';
     // Compatibilidade com o aplicativo antigo; a interface nova usa Authorization.
@@ -107,6 +143,29 @@ function createApp({ config, dependencies = {}, download = downloadMedia }) {
     if (job.status === 'sending') throw new DownloadError('O arquivo já está sendo enviado.', 409, 'JOB_SENDING');
     await jobs.remove(job);
     res.status(204).end();
+  });
+  app.post('/api/local-mp3', async (req, res, next) => {
+    if (!isLocalSiteRequest(req)) throw new DownloadError('A conversão de arquivos do PC só está disponível ao abrir http://localhost:3000 neste computador.', 403, 'LOCAL_ONLY');
+    if (stopping || !dependencies.ffmpeg?.available) throw new DownloadError('O conversor de áudio não está disponível.', 503, 'NOT_READY');
+    if (!/^application\/octet-stream(?:;|$)|^video\//i.test(req.get('content-type') || '')) throw new DownloadError('Envie um arquivo de vídeo válido.', 415, 'UNSUPPORTED_UPLOAD');
+    const controller = new AbortController();
+    let directory;
+    const abort = () => controller.abort();
+    req.once('aborted', abort); res.once('close', abort);
+    try {
+      await fs.mkdir(config.downloadRoot, { recursive: true });
+      directory = await fs.mkdtemp(path.join(config.downloadRoot, `local-${randomUUID()}-`));
+      const { inputFile, outputName } = await saveLocalUpload(req, directory, config);
+      const outputFile = path.join(directory, outputName);
+      await convert({ inputFile, outputFile, config, signal: controller.signal });
+      if (controller.signal.aborted) throw new DownloadError('Conversão cancelada.', 499, 'CANCELLED');
+      await new Promise((resolve, reject) => res.download(outputFile, outputName, error => error ? reject(error) : resolve()));
+    } catch (error) {
+      if (!res.destroyed && !res.headersSent) next(error);
+    } finally {
+      req.off('aborted', abort); res.off('close', abort);
+      if (directory) await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+    }
   });
   app.use('/api', (req, res) => res.status(404).json({ error: 'Rota não encontrada.', code: 'NOT_FOUND' }));
   app.use(express.static(path.join(__dirname, 'public'), { maxAge: 0 }));

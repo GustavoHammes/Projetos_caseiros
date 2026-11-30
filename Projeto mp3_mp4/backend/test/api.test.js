@@ -3,18 +3,21 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createApp } = require('../app');
 const { getConfig } = require('../lib/config');
 const { DownloadError, buildArgs, run } = require('../lib/downloader');
 const dependencies = { ytdlp: { available: true }, ffmpeg: { available: true }, ffprobe: { available: true } };
 const payload = { url: 'https://www.youtube.com/watch?v=BaW_jenozKc', tipo: 'audio' };
-async function fixture(t, { override = {}, download, deps = dependencies } = {}) {
+async function fixture(t, { override = {}, download, convert, deps = dependencies } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'baixador-test-'));
   const config = { ...getConfig(), password: 'test-&-senha', downloadRoot: directory, rateLimit: 100, ...override };
   const app = createApp({ config, dependencies: deps, download: download || (async (input, { directory: folder }) => {
     const file = path.join(folder, input.tipo === 'video' ? 'Teste de vídeo.mp4' : 'Teste de áudio.mp3');
     await fs.writeFile(file, Buffer.from('fixture-media-content')); return file;
+  }), convert: convert || (async ({ inputFile, outputFile }) => {
+    await fs.access(inputFile); await fs.writeFile(outputFile, 'fixture-local-mp3'); return outputFile;
   }) });
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -28,7 +31,10 @@ async function fixture(t, { override = {}, download, deps = dependencies } = {})
   const jobRequest = (suffix = '', { method = 'GET', body, token = config.password } = {}) => fetch(`${base}/api/jobs${suffix}`, {
     method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  return { base, post, directory, app, jobRequest };
+  const localRequest = (file = Buffer.from('local-video'), name = 'Vídeo de teste.mp4', token = config.password) => fetch(`${base}/api/local-mp3`, {
+    method: 'POST', headers: { 'Content-Type': 'video/mp4', 'X-File-Name': encodeURIComponent(name), Authorization: `Bearer ${token}` }, body: file,
+  });
+  return { base, post, directory, app, jobRequest, localRequest };
 }
 
 async function finishedJob(f, id) {
@@ -61,6 +67,38 @@ test('MP3 e MP4 retornam anexos com nomes e conteúdo corretos', async t => {
     assert.match(response.headers.get('Content-Type'), tipo === 'audio' ? /audio\/mpeg/ : /video\/mp4/);
     assert.equal(await response.text(), 'fixture-media-content');
   }
+});
+test('converte vídeo enviado pelo próprio PC em MP3 e remove os temporários', async t => {
+  const f = await fixture(t);
+  assert.equal((await f.localRequest(Buffer.from('x'), 'Minha gravação.MKV', 'errada')).status, 401);
+  const response = await f.localRequest(Buffer.from('video-local'), 'Minha gravação.MKV');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Content-Disposition'), /Minha gravação\.mp3/);
+  assert.match(response.headers.get('Content-Type'), /audio\/mpeg/);
+  assert.equal(await response.text(), 'fixture-local-mp3');
+  for (let count = 0; count < 30 && (await fs.readdir(f.directory)).length; count++) await delay(20);
+  assert.deepEqual(await fs.readdir(f.directory), []);
+});
+test('rejeita envio local maior que o limite e conteúdo que não é vídeo', async t => {
+  const f = await fixture(t, { override: { localMaxBytes: 3 } });
+  assert.equal((await f.localRequest(Buffer.from('1234'))).status, 413);
+  const response = await fetch(`${f.base}/api/local-mp3`, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain', Authorization: 'Bearer test-&-senha' }, body: 'x',
+  });
+  assert.equal(response.status, 415);
+});
+test('a conversão de arquivo não aceita a URL pública do túnel', async t => {
+  const f = await fixture(t);
+  const port = new URL(f.base).port;
+  const response = await new Promise((resolve, reject) => {
+    const request = http.request({ hostname: '127.0.0.1', port, path: '/api/local-mp3', method: 'POST', headers: {
+      Host: 'exemplo.trycloudflare.com', Authorization: 'Bearer test-&-senha', 'Content-Type': 'video/mp4', 'Content-Length': '1',
+    } }, result => {
+      let body = ''; result.on('data', chunk => { body += chunk; }); result.once('end', () => resolve({ status: result.statusCode, body }));
+    });
+    request.once('error', reject); request.end('x');
+  });
+  assert.equal(response.status, 403); assert.match(response.body, /localhost/);
 });
 test('rejeita URLs internas, protocolos, domínios falsos e parâmetros injetados', async t => {
   const f = await fixture(t);

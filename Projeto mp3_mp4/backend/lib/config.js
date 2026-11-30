@@ -19,6 +19,8 @@ function getConfig() {
     downloadRoot: path.resolve(__dirname, '../downloads'), timeoutMs: integer(process.env.DOWNLOAD_TIMEOUT_SECONDS, 180, 600) * 1000,
     jobRetentionMs: integer(process.env.JOB_RETENTION_SECONDS, 300, 1800) * 1000,
     maxBytes: integer(process.env.MAX_FILE_SIZE_MB, 100, 500) * 1024 * 1024, maxDuration: integer(process.env.MAX_DURATION_SECONDS, 1200, 7200),
+    localMaxBytes: integer(process.env.LOCAL_MAX_FILE_SIZE_MB, 1024, 4096) * 1024 * 1024,
+    localTimeoutMs: integer(process.env.LOCAL_CONVERSION_TIMEOUT_SECONDS, 1800, 7200) * 1000,
     maxConcurrent: integer(process.env.MAX_CONCURRENT_DOWNLOADS, 2, 5), rateLimit: integer(process.env.RATE_LIMIT_REQUESTS, 30, 1000), rateWindowMs: 900000,
   };
 }

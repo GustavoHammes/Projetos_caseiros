@@ -10,8 +10,9 @@ async function start() {
     console.log(`Super Baixador: http://localhost:${config.port}`);
     if (Object.values(dependencies).some(item => !item.available)) console.warn('Ferramentas de midia ausentes. Execute npm run setup e reinicie.');
   });
-  server.requestTimeout = config.timeoutMs + 30000;
-  server.setTimeout(config.timeoutMs + 30000);
+  const longestOperation = Math.max(config.timeoutMs, config.localTimeoutMs);
+  server.requestTimeout = longestOperation + 30000;
+  server.setTimeout(longestOperation + 30000);
   let stopping = false;
   function shutdown() {
     if (stopping) return;

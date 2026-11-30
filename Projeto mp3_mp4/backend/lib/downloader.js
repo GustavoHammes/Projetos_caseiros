@@ -83,4 +83,25 @@ async function downloadMedia(input, { directory, config, signal }) {
     return file;
   } catch (error) { if (signal?.aborted) throw error; throw publicError(error); }
 }
-module.exports = { DownloadError, run, executable, checkDependencies, buildArgs, downloadMedia, publicError };
+async function convertLocalMedia({ inputFile, outputFile, config, signal }) {
+  try {
+    await run(executable(config, 'ffmpeg'), [
+      '-hide_banner', '-nostdin', '-y', '-i', inputFile,
+      '-map', '0:a:0', '-vn', '-map_metadata', '0',
+      '-c:a', 'libmp3lame', '-q:a', '0', '-id3v2_version', '3', outputFile,
+    ], { signal, timeoutMs: config.localTimeoutMs });
+    const stat = await fs.stat(outputFile);
+    if (!stat.isFile() || !stat.size) throw new DownloadError('O MP3 gerado está vazio.', 422, 'EMPTY_OUTPUT');
+    if (stat.size > config.localMaxBytes) throw new DownloadError('O MP3 gerado excede o limite de tamanho local.', 413, 'FILE_TOO_LARGE');
+    return outputFile;
+  } catch (error) {
+    if (signal?.aborted) throw new DownloadError('Conversão cancelada.', 499, 'CANCELLED');
+    if (error instanceof DownloadError) throw error;
+    const details = error.stderr || '';
+    if (/matches no streams|stream map.*matches no streams|output file.*does not contain any stream/i.test(details)) {
+      throw new DownloadError('Esse vídeo não possui uma faixa de áudio para converter.', 422, 'NO_AUDIO_STREAM');
+    }
+    throw new DownloadError('Não foi possível converter este arquivo. Escolha um vídeo com áudio em um formato comum.', 422, 'LOCAL_CONVERSION_FAILED');
+  }
+}
+module.exports = { DownloadError, run, executable, checkDependencies, buildArgs, downloadMedia, convertLocalMedia, publicError };

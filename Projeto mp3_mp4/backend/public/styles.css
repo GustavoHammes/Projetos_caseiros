@@ -1183,6 +1183,90 @@ footer > span {
   outline: 2px solid #8d9f7d;
   outline-offset: 2px;
 }
+.local-converter {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(360px, 1.1fr);
+  gap: 42px;
+  align-items: center;
+  padding: 38px 0 48px;
+  border-top: 1px solid var(--line);
+}
+.local-converter-copy h2 {
+  font-size: 31px;
+  letter-spacing: -1.2px;
+}
+.local-converter-copy > p:last-child {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 14px 0 0;
+  max-width: 370px;
+}
+.local-converter-form {
+  padding: 24px;
+  background: #fff;
+  border: 1px solid #dedfd8;
+  border-radius: 15px;
+}
+.file-picker {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 84px;
+  padding: 14px;
+  margin-bottom: 20px;
+  border: 1px dashed #b9c3b3;
+  border-radius: 10px;
+  background: #fafbf8;
+  cursor: pointer;
+}
+.file-picker:hover {
+  border-color: var(--green);
+}
+.file-picker > svg {
+  color: var(--green);
+}
+.file-picker strong,
+.file-picker small {
+  display: block;
+}
+.file-picker strong {
+  font-size: 12px;
+}
+.file-picker small {
+  margin-top: 5px;
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.file-picker input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.local-password {
+  width: 100%;
+  padding: 13px;
+  margin: -1px 0 16px;
+  border: 1px solid #d4d9ce;
+  border-radius: 8px;
+  background: #fafbf8;
+  color: var(--ink);
+}
+@media (max-width: 760px) {
+  .local-converter {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding: 30px 0 34px;
+  }
+  .local-converter-copy h2 {
+    font-size: 26px;
+  }
+  .local-converter-form {
+    padding: 19px;
+  }
+}
 .connection-actions {
   display: flex;
   gap: 12px;

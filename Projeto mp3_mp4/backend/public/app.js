@@ -121,6 +121,7 @@ function renderHealth(health) {
     requestTimeout = health.limits.timeoutSeconds * 1000;
     maxBytes = health.limits.maxFileSizeMB * 1048576;
     $('#limits-note').textContent = `Até ${Math.floor(health.limits.maxDurationSeconds / 60)} min por vídeo · Até ${health.limits.maxFileSizeMB} MB por arquivo`;
+    if (health.limits.localFileSizeMB) $('#local-limits-note').textContent = `Até ${health.limits.localFileSizeMB.toLocaleString('pt-BR')} MB por vídeo local`;
   }
 }
 $('#server-url').value = apiBase;
@@ -239,5 +240,67 @@ form.addEventListener('submit', async event => {
     clearTimeout(timeout); controller = null; fields.disabled = false; form.removeAttribute('aria-busy');
   }
 });
+const localConverter = $('#local-converter');
+let localController;
+function showLocalFeedback(state, title, description = '') {
+  const localFeedback = $('#local-feedback');
+  localFeedback.hidden = false;
+  localFeedback.dataset.state = state;
+  $('#local-feedback-title').textContent = title;
+  $('#local-feedback-description').textContent = description;
+  $('#local-cancel-button').hidden = state !== 'loading';
+}
+function localSiteIsOpen() {
+  return !apiBase && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+}
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url; anchor.download = name;
+  document.body.append(anchor); anchor.click(); anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+if (localSiteIsOpen()) {
+  localConverter.hidden = false;
+  const localForm = $('#local-convert-form'), localFile = $('#local-file'), localPassword = $('#local-password'), localButton = $('#local-convert-button');
+  localFile.addEventListener('change', () => {
+    const file = localFile.files?.[0];
+    $('#local-file-title').textContent = file ? file.name : 'Escolher vídeo';
+    $('#local-file-help').textContent = file ? `${(file.size / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB · será convertido neste PC` : 'MP4, MKV, MOV, AVI e outros formatos com áudio.';
+  });
+  $('#local-cancel-button').addEventListener('click', () => localController?.abort());
+  localForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (localController || !localForm.reportValidity()) return;
+    const file = localFile.files?.[0];
+    if (!file) { localFile.focus(); return; }
+    localController = new AbortController();
+    localFile.disabled = true; localPassword.disabled = true; localButton.disabled = true;
+    showLocalFeedback('loading', 'Convertendo seu vídeo…', 'O arquivo está sendo processado neste computador. Não feche esta página até terminar.');
+    try {
+      const response = await fetch('/api/local-mp3', {
+        method: 'POST', signal: localController.signal,
+        headers: { Authorization: `Bearer ${localPassword.value}`, 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+        body: file,
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.error || `O conversor retornou um erro (${response.status}).`);
+      }
+      const name = filenameFromHeader(response.headers.get('Content-Disposition'), 'audio');
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('O MP3 gerado está vazio.');
+      downloadBlob(blob, name);
+      history.unshift({ name, tipo: 'audio', date: new Date().toISOString() });
+      history = history.slice(0, 5); saveHistory(); renderHistory();
+      localFile.value = ''; $('#local-file-title').textContent = 'Escolher outro vídeo'; $('#local-file-help').textContent = 'MP3 pronto. Você pode converter outro arquivo quando quiser.';
+      showLocalFeedback('success', 'MP3 pronto!', 'O arquivo foi enviado aos downloads do navegador.');
+    } catch (error) {
+      showLocalFeedback(localController.signal.aborted ? 'info' : 'error', localController.signal.aborted ? 'Conversão cancelada.' : 'Não foi possível converter.', localController.signal.aborted ? 'Você pode tentar novamente quando quiser.' : error.message === 'Failed to fetch' ? 'A conexão local caiu. Inicie o servidor e tente novamente.' : error.message);
+    } finally {
+      localController = null; localFile.disabled = false; localPassword.disabled = false; localButton.disabled = false;
+    }
+  });
+}
 renderHistory();
 checkHealth();

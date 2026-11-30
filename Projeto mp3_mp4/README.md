@@ -8,7 +8,9 @@ Site privado em português para salvar áudio MP3 e vídeo MP4. Site e API funci
 
 ## Usar seu PC como servidor
 
-Na pasta do projeto, use `Iniciar servidor.cmd`, `Abrir site.cmd` e `Parar servidor.cmd`. O servidor também inicia no login do Windows, em segundo plano. Consulte [o guia completo](docs/PC_SERVER.md) para instalação, comandos, logs e remoção do início automático.
+Na pasta do projeto, use `Iniciar servidor.cmd`, `Abrir site.cmd`, `Converter video local.cmd` e `Parar servidor.cmd`. O servidor também inicia no login do Windows, em segundo plano. Consulte [o guia completo](docs/PC_SERVER.md) para instalação, comandos, logs e remoção do início automático.
+
+Para transformar um vídeo que já está no computador em MP3, abra `Converter video local.cmd`. Ele inicia o servidor pessoal e abre `http://localhost:3000`. Nessa página aparece **Converter vídeo em MP3**: escolha o arquivo, informe a senha e baixe o resultado. O envio e a conversão acontecem apenas no PC; o arquivo temporário é apagado ao final. A opção não aparece nem funciona pela URL pública da Vercel ou pelo túnel.
 
 Sem domínio próprio, o endereço do túnel muda quando ele reinicia. Use `Abrir site.cmd` para obter o link atualizado; se o site solicitar, confira o endereço e clique em **Conectar servidor**. Essa configuração fica somente neste navegador. Reiniciar apenas a API com `npm run pc:restart` preserva o endereço do túnel.
 
@@ -17,6 +19,7 @@ npm run setup:pc # em uma instalação nova: ferramentas de mídia e cloudflared
 npm run pc:start
 npm run pc:status
 npm run pc:open
+npm run pc:open-local
 npm run pc:stop
 ```
 

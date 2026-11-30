@@ -10,6 +10,7 @@ Na pasta do projeto, dê dois cliques em:
 
 - `Iniciar servidor.cmd`: inicia em segundo plano e abre o site com o endereço atual.
 - `Abrir site.cmd`: abre o site com o endereço atual de um servidor já iniciado.
+- `Converter video local.cmd`: inicia o servidor e abre a página local para converter arquivos do PC em MP3.
 - `Parar servidor.cmd`: encerra a API e o túnel, cancelando downloads pendentes e limpando temporários.
 
 O início automático foi instalado para o login deste usuário no Windows. Ele inicia os processos sem abrir terminal nem navegador. O PC precisa continuar ligado, sem suspender e conectado à internet. No plano de energia consultado, a suspensão automática na tomada já estava desativada; em bateria, o tempo configurado era dez minutos.
@@ -32,6 +33,7 @@ npm run setup:pc
 npm run pc:start
 npm run pc:status
 npm run pc:open
+npm run pc:open-local
 npm run pc:restart
 npm run pc:stop
 ```
@@ -63,6 +65,12 @@ Arquivos privados de operação ficam fora do Git, em `.artifacts/pc-server/`:
 O projeto existente `projetos-caseiros` usa `Projeto mp3_mp4/frontend` como Root Directory, inclui arquivos de fora dessa pasta e publica os assets de `backend/public/`. A variável pública `BACKEND_ORIGIN` contém a origem HTTPS inicial da API. A senha fica somente no PC e é fornecida pelo usuário no formulário de download.
 
 O supervisor autoriza `https://baixador-mp3.vercel.app` no CORS. Nenhuma porta do roteador ou do firewall precisa ser aberta para o túnel.
+
+## Converter um vídeo que está no PC
+
+Para extrair o áudio de um arquivo seu, dê dois cliques em `Converter video local.cmd`. Ele abre `http://localhost:3000`, onde aparece a seção **Converter vídeo em MP3**. Selecione o vídeo, informe a senha do `backend/.env` e aguarde o MP3 chegar aos downloads do navegador.
+
+O arquivo é enviado somente para a API local, processado pelo FFmpeg e apagado da área temporária ao terminar. Essa conversão não aparece na página da Vercel e a API rejeita esse endpoint pelo túnel. O limite padrão é 1 GB e até 30 minutos; `LOCAL_MAX_FILE_SIZE_MB` e `LOCAL_CONVERSION_TIMEOUT_SECONDS` permitem configurar esses valores no `backend/.env`.
 
 Para testar a API externa, use a URL atual de `status.json`:
 

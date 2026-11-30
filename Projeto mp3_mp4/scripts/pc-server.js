@@ -49,6 +49,13 @@ async function openSite(state) {
     windowsHide: true, env: { ...process.env, BAIXADOR_OPEN_URL: state.connectUrl },
   }, error => error ? reject(error) : resolve()));
 }
+async function openLocalSite(state) {
+  if (!state.localReady) throw new Error('A API local ainda está iniciando. Aguarde alguns segundos e tente novamente.');
+  const url = `http://localhost:${getConfig().port}`;
+  await new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:BAIXADOR_OPEN_URL'], {
+    windowsHide: true, env: { ...process.env, BAIXADOR_OPEN_URL: url },
+  }, error => error ? reject(error) : resolve()));
+}
 async function daemon() {
   const config = getConfig();
   if (!config.password.trim()) throw new Error('Defina PASSWORD em backend/.env.');
@@ -167,7 +174,7 @@ async function main() {
   if (process.platform !== 'win32') throw new Error('Os comandos do servidor pessoal são para Windows.');
   fs.mkdirSync(runtime, { recursive: true });
   const command = process.argv[2] || 'status';
-  if (!['run', 'start', 'stop', 'restart', 'status', 'open', 'install-startup', 'uninstall-startup'].includes(command)) throw new Error('Comando inválido para o servidor pessoal.');
+  if (!['run', 'start', 'stop', 'restart', 'status', 'open', 'open-local', 'install-startup', 'uninstall-startup'].includes(command)) throw new Error('Comando inválido para o servidor pessoal.');
   if (command === 'run') { await daemon(); return; }
   if (command === 'install-startup') {
     const file = startupFile();
@@ -215,5 +222,6 @@ async function main() {
   show(state);
   if (command === 'start' && (!state.localReady || !state.publicUrl || !state.tunnelConnected)) throw new Error('O servidor ainda não ficou disponível. Consulte os logs ou execute pc:status novamente.');
   if (command === 'open' || process.argv.includes('--open')) await openSite(state);
+  if (command === 'open-local') await openLocalSite(state);
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });
