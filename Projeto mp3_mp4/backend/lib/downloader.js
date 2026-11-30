@@ -83,7 +83,7 @@ async function downloadMedia(input, { directory, config, signal }) {
     return file;
   } catch (error) { if (signal?.aborted) throw error; throw publicError(error); }
 }
-async function convertLocalMedia({ inputFile, outputFile, config, signal }) {
+async function convertLocalMedia({ inputFile, outputFile, config, signal, maxBytes = config.localMaxBytes }) {
   try {
     await run(executable(config, 'ffmpeg'), [
       '-hide_banner', '-nostdin', '-y', '-i', inputFile,
@@ -92,7 +92,7 @@ async function convertLocalMedia({ inputFile, outputFile, config, signal }) {
     ], { signal, timeoutMs: config.localTimeoutMs });
     const stat = await fs.stat(outputFile);
     if (!stat.isFile() || !stat.size) throw new DownloadError('O MP3 gerado está vazio.', 422, 'EMPTY_OUTPUT');
-    if (stat.size > config.localMaxBytes) throw new DownloadError('O MP3 gerado excede o limite de tamanho local.', 413, 'FILE_TOO_LARGE');
+    if (stat.size > maxBytes) throw new DownloadError('O MP3 gerado excede o limite de tamanho permitido.', 413, 'FILE_TOO_LARGE');
     return outputFile;
   } catch (error) {
     if (signal?.aborted) throw new DownloadError('Conversão cancelada.', 499, 'CANCELLED');

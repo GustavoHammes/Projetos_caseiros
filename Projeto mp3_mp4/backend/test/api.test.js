@@ -12,7 +12,7 @@ const dependencies = { ytdlp: { available: true }, ffmpeg: { available: true }, 
 const payload = { url: 'https://www.youtube.com/watch?v=BaW_jenozKc', tipo: 'audio' };
 async function fixture(t, { override = {}, download, convert, deps = dependencies } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'baixador-test-'));
-  const config = { ...getConfig(), password: 'test-&-senha', downloadRoot: directory, rateLimit: 100, ...override };
+  const config = { ...getConfig(), password: 'test-&-senha', shareUploadToken: 'a'.repeat(64), downloadRoot: directory, rateLimit: 100, ...override };
   const app = createApp({ config, dependencies: deps, download: download || (async (input, { directory: folder }) => {
     const file = path.join(folder, input.tipo === 'video' ? 'Teste de vídeo.mp4' : 'Teste de áudio.mp3');
     await fs.writeFile(file, Buffer.from('fixture-media-content')); return file;
@@ -34,7 +34,10 @@ async function fixture(t, { override = {}, download, convert, deps = dependencie
   const localRequest = (file = Buffer.from('local-video'), name = 'Vídeo de teste.mp4', token = config.password) => fetch(`${base}/api/local-mp3`, {
     method: 'POST', headers: { 'Content-Type': 'video/mp4', 'X-File-Name': encodeURIComponent(name), Authorization: `Bearer ${token}` }, body: file,
   });
-  return { base, post, directory, app, jobRequest, localRequest };
+  const shareRequest = (file = Buffer.from('shared-video'), name = 'Vídeo compartilhado.mp4', token = config.shareUploadToken) => fetch(`${base}/api/share-mp3`, {
+    method: 'POST', headers: { 'Content-Type': 'video/mp4', 'X-File-Name': encodeURIComponent(name), 'X-Share-Token': token }, body: file,
+  });
+  return { base, post, directory, app, jobRequest, localRequest, shareRequest };
 }
 
 async function finishedJob(f, id) {
@@ -100,6 +103,15 @@ test('a conversão de arquivo não aceita a URL pública do túnel', async t => 
   });
   assert.equal(response.status, 403); assert.match(response.body, /localhost/);
 });
+test('link privado permite converter sem informar a senha principal', async t => {
+  const f = await fixture(t);
+  assert.equal((await f.shareRequest(Buffer.from('x'), 'vídeo.mp4', 'token-errado')).status, 401);
+  const response = await f.shareRequest(Buffer.from('video-remoto'), 'Vídeo de outra pessoa.mov');
+  assert.equal(response.status, 200); assert.match(response.headers.get('Content-Disposition'), /Vídeo de outra pessoa\.mp3/);
+  assert.equal(await response.text(), 'fixture-local-mp3');
+  for (let count = 0; count < 30 && (await fs.readdir(f.directory)).length; count++) await delay(20);
+  assert.deepEqual(await fs.readdir(f.directory), []);
+});
 test('rejeita URLs internas, protocolos, domínios falsos e parâmetros injetados', async t => {
   const f = await fixture(t);
   for (const url of ['file:///etc/passwd', 'http://localhost/a', 'https://127.0.0.1/a', 'https://169.254.169.254/', 'https://youtube.com.evil.test/a', 'https://user:pass@youtube.com/a', 'https://youtube.com:3000/a', 'https://www.youtube.com/playlist?list=test']) assert.equal((await f.post({ url })).status, 400, url);
@@ -149,6 +161,8 @@ test('CORS permite somente origem explicitamente configurada', async t => {
   const blocked = await fetch(`${f.base}/api/health`, { headers: { Origin: 'https://evil.test' } }); assert.equal(blocked.headers.get('Access-Control-Allow-Origin'), null);
   const preflight = await fetch(`${f.base}/api/jobs/test`, { method: 'OPTIONS', headers: { Origin: 'https://baixador-mp3.vercel.app', 'Access-Control-Request-Method': 'DELETE', 'Access-Control-Request-Headers': 'authorization' } });
   assert.match(preflight.headers.get('Access-Control-Allow-Methods'), /DELETE/);
+  const sharedPreflight = await fetch(`${f.base}/api/share-mp3`, { method: 'OPTIONS', headers: { Origin: 'https://baixador-mp3.vercel.app', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,x-share-token,x-file-name' } });
+  assert.match(sharedPreflight.headers.get('Access-Control-Allow-Headers'), /X-Share-Token/i);
 });
 test('compatibilidade GET usa os mesmos controles', async t => {
   const f = await fixture(t);

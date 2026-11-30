@@ -71,10 +71,10 @@
         </div>
       </section>
       <section class="local-converter" id="local-converter" aria-labelledby="local-converter-title" hidden>
-        <div class="local-converter-copy"><p class="eyebrow">ARQUIVO QUE JÁ ESTÁ NO SEU PC</p><h2 id="local-converter-title">Converter vídeo em MP3</h2><p>Escolha um vídeo do computador. A conversão acontece neste PC e o arquivo temporário é apagado ao terminar.</p></div>
+        <div class="local-converter-copy"><p class="eyebrow" id="local-converter-eyebrow">ARQUIVO QUE JÁ ESTÁ NO SEU PC</p><h2 id="local-converter-title">Converter vídeo em MP3</h2><p id="local-converter-copy">Escolha um vídeo do computador. A conversão acontece neste PC e o arquivo temporário é apagado ao terminar.</p></div>
         <form id="local-convert-form" class="local-converter-form">
           <label class="file-picker" for="local-file"><svg><use href="#i-video"/></svg><span><strong id="local-file-title">Escolher vídeo</strong><small id="local-file-help">MP4, MKV, MOV, AVI e outros formatos com áudio.</small></span><input id="local-file" type="file" accept="video/*,.mkv,.mov,.avi,.webm,.m4v" required></label>
-          <label class="field-label" for="local-password"><svg><use href="#i-lock"/></svg> Acesso privado</label><input class="local-password" id="local-password" type="password" placeholder="Sua senha de acesso" autocomplete="current-password" required maxlength="256">
+          <div id="local-password-wrap"><label class="field-label" for="local-password"><svg><use href="#i-lock"/></svg> Acesso privado</label><input class="local-password" id="local-password" type="password" placeholder="Sua senha de acesso" autocomplete="current-password" required maxlength="256"></div>
           <button class="download-button" id="local-convert-button" type="submit"><svg><use href="#i-audio"/></svg><span>Converter em MP3</span><svg class="button-arrow"><use href="#i-arrow"/></svg></button>
           <div class="download-feedback" id="local-feedback" role="status" aria-live="polite" hidden><span class="feedback-icon"></span><div><strong id="local-feedback-title"></strong><p id="local-feedback-description"></p></div><button id="local-cancel-button" type="button" hidden>Cancelar</button></div>
           <p class="limits-note" id="local-limits-note">Até 1 GB por vídeo local</p>

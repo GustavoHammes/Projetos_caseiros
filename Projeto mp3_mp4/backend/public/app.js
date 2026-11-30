@@ -15,6 +15,7 @@ function serverOrigin(value) {
 }
 let apiBase = defaultApiBase;
 try { const saved = localStorage.getItem(serverKey); if (saved) apiBase = serverOrigin(saved); } catch { /* usa a configuração do site */ }
+let shareUploadToken = '';
 let controller, healthController, connecting = false;
 let requestTimeout = 180000;
 let maxBytes = 104857600;
@@ -121,7 +122,7 @@ function renderHealth(health) {
     requestTimeout = health.limits.timeoutSeconds * 1000;
     maxBytes = health.limits.maxFileSizeMB * 1048576;
     $('#limits-note').textContent = `Até ${Math.floor(health.limits.maxDurationSeconds / 60)} min por vídeo · Até ${health.limits.maxFileSizeMB} MB por arquivo`;
-    if (health.limits.localFileSizeMB) $('#local-limits-note').textContent = `Até ${health.limits.localFileSizeMB.toLocaleString('pt-BR')} MB por vídeo local`;
+    if (health.limits.localFileSizeMB) $('#local-limits-note').textContent = shareUploadToken && health.limits.shareFileSizeMB ? `Até ${health.limits.shareFileSizeMB.toLocaleString('pt-BR')} MB por vídeo compartilhado` : `Até ${health.limits.localFileSizeMB.toLocaleString('pt-BR')} MB por vídeo local`;
   }
 }
 $('#server-url').value = apiBase;
@@ -154,9 +155,16 @@ $('#reset-server').addEventListener('click', () => {
 });
 function readSuggestedServer() {
   try {
-    const suggested = new URLSearchParams(window.location.hash.slice(1)).get('servidor');
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const suggested = params.get('servidor'), converter = params.get('converter');
     if (suggested) {
       const candidate = serverOrigin(suggested);
+      if (converter) {
+        if (!/^[a-f0-9]{64}$/i.test(converter)) throw new Error('Link de compartilhamento inválido.');
+        apiBase = candidate; shareUploadToken = converter;
+        $('#server-url').value = candidate;
+        return;
+      }
       if (candidate !== apiBase) {
         $('#server-url').value = candidate; $('#connection-panel').open = true;
         $('#connection-message').textContent = 'Seu PC indicou um novo endereço. Confira e toque em Conectar servidor para usá-lo.';
@@ -260,9 +268,16 @@ function downloadBlob(blob, name) {
   document.body.append(anchor); anchor.click(); anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-if (localSiteIsOpen()) {
+if (localSiteIsOpen() || shareUploadToken) {
   localConverter.hidden = false;
   const localForm = $('#local-convert-form'), localFile = $('#local-file'), localPassword = $('#local-password'), localButton = $('#local-convert-button');
+  const sharedUpload = Boolean(shareUploadToken);
+  if (sharedUpload) {
+    document.body.dataset.mode = 'share-upload';
+    $('#local-converter-eyebrow').textContent = 'ENVIE SEU VÍDEO';
+    $('#local-converter-copy').textContent = 'Escolha um vídeo do seu computador. O MP3 será enviado para os downloads deste navegador quando a conversão terminar.';
+    $('#local-password-wrap').hidden = true; localPassword.required = false;
+  }
   localFile.addEventListener('change', () => {
     const file = localFile.files?.[0];
     $('#local-file-title').textContent = file ? file.name : 'Escolher vídeo';
@@ -278,9 +293,9 @@ if (localSiteIsOpen()) {
     localFile.disabled = true; localPassword.disabled = true; localButton.disabled = true;
     showLocalFeedback('loading', 'Convertendo seu vídeo…', 'O arquivo está sendo processado neste computador. Não feche esta página até terminar.');
     try {
-      const response = await fetch('/api/local-mp3', {
+      const response = await fetch(sharedUpload ? `${apiBase}/api/share-mp3` : '/api/local-mp3', {
         method: 'POST', signal: localController.signal,
-        headers: { Authorization: `Bearer ${localPassword.value}`, 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+        headers: sharedUpload ? { 'X-Share-Token': shareUploadToken, 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) } : { Authorization: `Bearer ${localPassword.value}`, 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
         body: file,
       });
       if (!response.ok) {

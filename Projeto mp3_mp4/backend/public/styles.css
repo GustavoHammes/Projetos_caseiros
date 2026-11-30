@@ -1254,6 +1254,21 @@ footer > span {
   background: #fafbf8;
   color: var(--ink);
 }
+body[data-mode="share-upload"] .connection-panel,
+body[data-mode="share-upload"] .workspace,
+body[data-mode="share-upload"] .recent-section,
+body[data-mode="share-upload"] .how-section,
+body[data-mode="share-upload"] .faq-section,
+body[data-mode="share-upload"] footer {
+  display: none;
+}
+body[data-mode="share-upload"] .header {
+  border-bottom: 0;
+}
+body[data-mode="share-upload"] .local-converter {
+  min-height: calc(100vh - 112px);
+  border-top: 0;
+}
 @media (max-width: 760px) {
   .local-converter {
     grid-template-columns: minmax(0, 1fr);

@@ -32,16 +32,16 @@ function safeUploadName(value) {
   const stem = original.slice(0, Math.max(0, original.length - rawExtension.length)).replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim().slice(0, 120) || 'audio';
   return { source: `video${safeExtension}`, output: `${stem}.mp3` };
 }
-async function saveLocalUpload(req, directory, config) {
+async function saveUpload(req, directory, { maxBytes, label }) {
   const declaredSize = Number(req.get('content-length'));
-  if (Number.isFinite(declaredSize) && (declaredSize < 1 || declaredSize > config.localMaxBytes)) throw new DownloadError('O vídeo excede o limite de tamanho local.', 413, 'FILE_TOO_LARGE');
+  if (Number.isFinite(declaredSize) && (declaredSize < 1 || declaredSize > maxBytes)) throw new DownloadError(`O vídeo excede o limite de tamanho ${label}.`, 413, 'FILE_TOO_LARGE');
   const names = safeUploadName(req.get('x-file-name'));
   const inputFile = path.join(directory, names.source);
   let received = 0;
   const limiter = new Transform({
     transform(chunk, encoding, callback) {
       received += chunk.length;
-      if (received > config.localMaxBytes) callback(new DownloadError('O vídeo excede o limite de tamanho local.', 413, 'FILE_TOO_LARGE'));
+      if (received > maxBytes) callback(new DownloadError(`O vídeo excede o limite de tamanho ${label}.`, 413, 'FILE_TOO_LARGE'));
       else callback(null, chunk);
     },
   });
@@ -53,10 +53,14 @@ function isLocalSiteRequest(req) {
   const host = (req.get('host') || '').toLowerCase();
   return /^(localhost|127\.0\.0\.1)(?::\d+)?$/.test(host) || /^\[::1\](?::\d+)?$/.test(host);
 }
+function tokenMatches(supplied, expected) {
+  const actual = Buffer.from(typeof supplied === 'string' ? supplied : ''), wanted = Buffer.from(expected || '');
+  return wanted.length > 0 && actual.length === wanted.length && timingSafeEqual(actual, wanted);
+}
 function createApp({ config, dependencies = {}, download = downloadMedia, convert = convertLocalMedia }) {
-  const app = express(), buckets = new Map();
+  const app = express(), buckets = new Map(), shareBuckets = new Map();
   const jobs = createJobs({ config, download });
-  let stopping = false;
+  let stopping = false, uploadInProgress = false;
   app.disable('x-powered-by');
   if (config.behindProxy) app.set('trust proxy', config.trustProxy);
   app.use((req, res, next) => {
@@ -65,14 +69,14 @@ function createApp({ config, dependencies = {}, download = downloadMedia, conver
       'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" });
     next();
   });
-  app.use(cors({ origin: config.origins.length ? config.origins : false, exposedHeaders: ['Content-Disposition', 'Content-Length'], allowedHeaders: ['Content-Type', 'Authorization'], methods: ['GET', 'POST', 'DELETE', 'OPTIONS'] }));
+  app.use(cors({ origin: config.origins.length ? config.origins : false, exposedHeaders: ['Content-Disposition', 'Content-Length'], allowedHeaders: ['Content-Type', 'Authorization', 'X-Share-Token', 'X-File-Name'], methods: ['GET', 'POST', 'DELETE', 'OPTIONS'] }));
   app.use(express.json({ limit: '8kb' }));
   const ready = Object.values(dependencies).length === 3 && Object.values(dependencies).every(item => item.available);
   app.get('/api/health', (req, res) => res.status(stopping ? 503 : 200).set('Cache-Control', 'no-store').json({
     status: stopping ? 'stopping' : ready ? 'ok' : 'degraded', ready: ready && !stopping,
     dependencies: Object.fromEntries(Object.entries(dependencies).map(([name, value]) => [name, value.available])),
     limits: { maxFileSizeMB: config.maxBytes / 1048576, maxDurationSeconds: config.maxDuration, timeoutSeconds: config.timeoutMs / 1000,
-      localFileSizeMB: config.localMaxBytes / 1048576, localTimeoutSeconds: config.localTimeoutMs / 1000 },
+      localFileSizeMB: config.localMaxBytes / 1048576, localTimeoutSeconds: config.localTimeoutMs / 1000, shareFileSizeMB: config.shareMaxBytes / 1048576 },
   }));
   app.use(['/api/download', '/api/jobs', '/api/local-mp3'], (req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -144,28 +148,54 @@ function createApp({ config, dependencies = {}, download = downloadMedia, conver
     await jobs.remove(job);
     res.status(204).end();
   });
-  app.post('/api/local-mp3', async (req, res, next) => {
-    if (!isLocalSiteRequest(req)) throw new DownloadError('A conversão de arquivos do PC só está disponível ao abrir http://localhost:3000 neste computador.', 403, 'LOCAL_ONLY');
+  function reserveSharedUpload(req, res) {
+    const now = Date.now(), key = req.ip;
+    let bucket = shareBuckets.get(key);
+    if (!bucket || bucket.reset <= now) {
+      if (shareBuckets.size >= 10000) shareBuckets.delete(shareBuckets.keys().next().value);
+      bucket = { count: 0, reset: now + config.rateWindowMs }; shareBuckets.set(key, bucket);
+    }
+    if (++bucket.count > config.shareRateLimit) {
+      res.set('Retry-After', String(Math.ceil((bucket.reset - now) / 1000)));
+      throw new DownloadError('Muitos envios deste endereço. Aguarde alguns minutos.', 429, 'RATE_LIMITED');
+    }
+  }
+  async function convertUploadedVideo(req, res, next, { maxBytes, label, directoryPrefix }) {
     if (stopping || !dependencies.ffmpeg?.available) throw new DownloadError('O conversor de áudio não está disponível.', 503, 'NOT_READY');
+    if (uploadInProgress) throw new DownloadError('Já existe uma conversão em andamento. Tente novamente em alguns instantes.', 429, 'SERVER_BUSY');
     if (!/^application\/octet-stream(?:;|$)|^video\//i.test(req.get('content-type') || '')) throw new DownloadError('Envie um arquivo de vídeo válido.', 415, 'UNSUPPORTED_UPLOAD');
+    uploadInProgress = true;
     const controller = new AbortController();
     let directory;
+    let reportError;
     const abort = () => controller.abort();
     req.once('aborted', abort); res.once('close', abort);
     try {
       await fs.mkdir(config.downloadRoot, { recursive: true });
-      directory = await fs.mkdtemp(path.join(config.downloadRoot, `local-${randomUUID()}-`));
-      const { inputFile, outputName } = await saveLocalUpload(req, directory, config);
+      directory = await fs.mkdtemp(path.join(config.downloadRoot, `${directoryPrefix}-${randomUUID()}-`));
+      const { inputFile, outputName } = await saveUpload(req, directory, { maxBytes, label });
       const outputFile = path.join(directory, outputName);
-      await convert({ inputFile, outputFile, config, signal: controller.signal });
+      await convert({ inputFile, outputFile, config, signal: controller.signal, maxBytes });
       if (controller.signal.aborted) throw new DownloadError('Conversão cancelada.', 499, 'CANCELLED');
       await new Promise((resolve, reject) => res.download(outputFile, outputName, error => error ? reject(error) : resolve()));
     } catch (error) {
-      if (!res.destroyed && !res.headersSent) next(error);
+      if (!res.destroyed && !res.headersSent) reportError = error;
     } finally {
       req.off('aborted', abort); res.off('close', abort);
       if (directory) await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+      uploadInProgress = false;
     }
+    if (reportError) next(reportError);
+  }
+  app.post('/api/local-mp3', (req, res, next) => {
+    if (!isLocalSiteRequest(req)) return next(new DownloadError('A conversão de arquivos do PC só está disponível ao abrir http://localhost:3000 neste computador.', 403, 'LOCAL_ONLY'));
+    return convertUploadedVideo(req, res, next, { maxBytes: config.localMaxBytes, label: 'local', directoryPrefix: 'local' });
+  });
+  app.post('/api/share-mp3', (req, res, next) => {
+    if (!tokenMatches(req.get('x-share-token'), config.shareUploadToken)) return next(new DownloadError('Este link de compartilhamento não é válido.', 401, 'SHARE_LINK_INVALID'));
+    try { reserveSharedUpload(req, res); }
+    catch (error) { return next(error); }
+    return convertUploadedVideo(req, res, next, { maxBytes: config.shareMaxBytes, label: 'do compartilhamento', directoryPrefix: 'share' });
   });
   app.use('/api', (req, res) => res.status(404).json({ error: 'Rota não encontrada.', code: 'NOT_FOUND' }));
   app.use(express.static(path.join(__dirname, 'public'), { maxAge: 0 }));

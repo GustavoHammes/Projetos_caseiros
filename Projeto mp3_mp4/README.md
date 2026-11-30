@@ -12,6 +12,8 @@ Na pasta do projeto, use `Iniciar servidor.cmd`, `Abrir site.cmd`, `Converter vi
 
 Para transformar um vídeo que já está no computador em MP3, abra `Converter video local.cmd`. Ele inicia o servidor pessoal e abre `http://localhost:3000`. Nessa página aparece **Converter vídeo em MP3**: escolha o arquivo, informe a senha e baixe o resultado. O envio e a conversão acontecem apenas no PC; o arquivo temporário é apagado ao final. A opção não aparece nem funciona pela URL pública da Vercel ou pelo túnel.
 
+Para deixar outra pessoa converter um vídeo do computador dela, execute `Compartilhar conversor.cmd`. O link privado é copiado para a área de transferência: basta colar e enviar para a pessoa. Ela não precisa saber sua senha. O link contém uma chave de acesso; trate-o como uma senha e compartilhe apenas com pessoas de confiança. O PC deve ficar ligado e o túnel precisa estar conectado.
+
 Sem domínio próprio, o endereço do túnel muda quando ele reinicia. Use `Abrir site.cmd` para obter o link atualizado; se o site solicitar, confira o endereço e clique em **Conectar servidor**. Essa configuração fica somente neste navegador. Reiniciar apenas a API com `npm run pc:restart` preserva o endereço do túnel.
 
 ```powershell

@@ -8,6 +8,7 @@ const { getConfig } = require('../backend/lib/config');
 const root = path.resolve(__dirname, '..');
 const runtime = path.join(root, '.artifacts/pc-server');
 const keyFile = path.join(runtime, 'control.key');
+const shareTokenFile = path.join(runtime, 'share-upload-token');
 const stateFile = path.join(runtime, 'status.json');
 const pipe = '\\\\.\\pipe\\superbaixador-' + createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0, 20);
 const cloudflared = path.join(root, '.tools/cloudflared.exe');
@@ -41,6 +42,22 @@ function show(state) {
   if (state.connectUrl) console.log(`Site com o endereço atual: ${state.connectUrl}`);
   console.log(`Logs: ${path.join(runtime, 'server.log')}`);
 }
+function shareToken() {
+  try {
+    const value = fs.readFileSync(shareTokenFile, 'utf8').trim();
+    if (/^[a-f0-9]{64}$/i.test(value)) return value;
+  } catch { /* cria a chave abaixo */ }
+  const value = randomBytes(32).toString('hex');
+  fs.writeFileSync(shareTokenFile, value, { mode: 0o600 });
+  return value;
+}
+async function copyShareLink(state) {
+  if (!state.shareUrl) throw new Error('O túnel ainda não gerou o link de compartilhamento. Aguarde e tente novamente.');
+  await new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -Value $env:BAIXADOR_SHARE_URL'], {
+    windowsHide: true, env: { ...process.env, BAIXADOR_SHARE_URL: state.shareUrl },
+  }, error => error ? reject(error) : resolve()));
+  console.log('Link privado para converter vídeos copiado para a área de transferência. Cole-o na conversa com a pessoa.');
+}
 async function openSite(state) {
   if (!state.publicUrl) throw new Error('O túnel ainda não gerou um endereço. Aguarde e tente novamente.');
   const url = new URL(state.publicUrl);
@@ -60,8 +77,8 @@ async function daemon() {
   const config = getConfig();
   if (!config.password.trim()) throw new Error('Defina PASSWORD em backend/.env.');
   if (!fs.existsSync(cloudflared)) throw new Error('Execute npm run setup:pc para instalar as ferramentas.');
-  const key = randomBytes(32).toString('hex');
-  const state = { pid: process.pid, apiPid: null, tunnelPid: null, localReady: false, tunnelConnected: false, publicUrl: null, connectUrl: null, startedAt: new Date().toISOString() };
+  const key = randomBytes(32).toString('hex'), uploadToken = shareToken();
+  const state = { pid: process.pid, apiPid: null, tunnelPid: null, localReady: false, tunnelConnected: false, publicUrl: null, connectUrl: null, shareUrl: null, startedAt: new Date().toISOString() };
   const children = new Map(), timers = new Set();
   let stopping = false, checking = false, watchdog;
   const persist = () => fs.writeFileSync(stateFile, JSON.stringify({ ...state, updatedAt: new Date().toISOString() }, null, 2));
@@ -111,7 +128,8 @@ async function daemon() {
   persist();
   // As flags pertencem somente a este processo; o .env local continua privado.
   const apiEnv = { ...process.env, HOST: '127.0.0.1', PORT: String(config.port), TRUST_PROXY_HOPS: '1',
-    ALLOWED_ORIGINS: [...new Set([...config.origins, website])].join(','), MAX_CONCURRENT_DOWNLOADS: '1', MAX_FILE_SIZE_MB: '100', DOWNLOAD_TIMEOUT_SECONDS: '600' };
+    ALLOWED_ORIGINS: [...new Set([...config.origins, website])].join(','), MAX_CONCURRENT_DOWNLOADS: '1', MAX_FILE_SIZE_MB: '100', DOWNLOAD_TIMEOUT_SECONDS: '600',
+    SHARE_UPLOAD_TOKEN: uploadToken, SHARE_MAX_FILE_SIZE_MB: '100', SHARE_RATE_LIMIT_REQUESTS: '5' };
   const tunnelEnv = Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'].filter(name => process.env[name]).map(name => [name, process.env[name]]));
   function startChild(name) {
     if (stopping || children.has(name)) return;
@@ -133,6 +151,7 @@ async function daemon() {
         if (match && state.publicUrl !== match[0]) {
           state.publicUrl = match[0];
           state.connectUrl = `${website}/#servidor=${encodeURIComponent(match[0])}`;
+          state.shareUrl = `${website}/#servidor=${encodeURIComponent(match[0])}&converter=${uploadToken}`;
         }
         const index = /connIndex=(\d+)/.exec(line)?.[1];
         if (/Registered tunnel connection/.test(line)) connections.add(index ?? '0');
@@ -145,7 +164,7 @@ async function daemon() {
     child.once('close', code => {
       children.delete(name);
       if (isApi) { state.localReady = false; state.apiPid = null; }
-      else { state.tunnelPid = null; state.tunnelConnected = false; state.publicUrl = null; state.connectUrl = null; buffer = ''; }
+      else { state.tunnelPid = null; state.tunnelConnected = false; state.publicUrl = null; state.connectUrl = null; state.shareUrl = null; buffer = ''; }
       persist();
       if (!stopping) { log(name, `Processo terminou (${code}). Nova tentativa em 5 segundos.`); later(() => startChild(name)); }
     });
@@ -174,7 +193,7 @@ async function main() {
   if (process.platform !== 'win32') throw new Error('Os comandos do servidor pessoal são para Windows.');
   fs.mkdirSync(runtime, { recursive: true });
   const command = process.argv[2] || 'status';
-  if (!['run', 'start', 'stop', 'restart', 'status', 'open', 'open-local', 'install-startup', 'uninstall-startup'].includes(command)) throw new Error('Comando inválido para o servidor pessoal.');
+  if (!['run', 'start', 'stop', 'restart', 'status', 'open', 'open-local', 'share', 'install-startup', 'uninstall-startup'].includes(command)) throw new Error('Comando inválido para o servidor pessoal.');
   if (command === 'run') { await daemon(); return; }
   if (command === 'install-startup') {
     const file = startupFile();
@@ -223,5 +242,6 @@ async function main() {
   if (command === 'start' && (!state.localReady || !state.publicUrl || !state.tunnelConnected)) throw new Error('O servidor ainda não ficou disponível. Consulte os logs ou execute pc:status novamente.');
   if (command === 'open' || process.argv.includes('--open')) await openSite(state);
   if (command === 'open-local') await openLocalSite(state);
+  if (command === 'share') await copyShareLink(state);
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });
