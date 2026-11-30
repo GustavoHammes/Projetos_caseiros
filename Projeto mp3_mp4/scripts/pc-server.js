@@ -238,7 +238,7 @@ async function main() {
     }
   }
   if (!state) throw new Error('Servidor não iniciado. Execute npm run pc:start; consulte .artifacts/pc-server/supervisor.log se falhar.');
-  show(state);
+  if (command !== 'share') show(state);
   if (command === 'start' && (!state.localReady || !state.publicUrl || !state.tunnelConnected)) throw new Error('O servidor ainda não ficou disponível. Consulte os logs ou execute pc:status novamente.');
   if (command === 'open' || process.argv.includes('--open')) await openSite(state);
   if (command === 'open-local') await openLocalSite(state);
